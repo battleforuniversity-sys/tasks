@@ -60,9 +60,15 @@
     return esc(v).replace(/\\n/g, '<br>').replace(/__(.+?)__/g, '<u>$1</u>');
   }
   // Рисунок к заданию: файл лежит в папке img/ рядом с приложением (GitHub Pages) и кэшируется для офлайна.
+  function imgList(v) {
+    return String(v || '').split('|').map(function (x) { return x.trim(); }).filter(function (x) { return /^[A-Za-z0-9_.-]+$/.test(x); });
+  }
   function figure(task) {
-    if (!task.img || !/^[A-Za-z0-9_.-]+$/.test(task.img)) return '';
-    return '<div class="fig"><img src="img/' + esc(task.img) + '" alt="Picture for the task" onerror="this.parentNode.className=\'fig miss\';this.parentNode.textContent=\'The picture did not load. Open the app while online.\'"></div>';
+    var list = imgList(task.img);
+    if (!list.length) return '';
+    return list.map(function (n) {
+      return '<div class="fig"><img src="img/' + esc(n) + '" alt="Picture for the task" onerror="this.parentNode.className=\'fig miss\';this.parentNode.textContent=\'The picture did not load. Open the app while online.\'"></div>';
+    }).join('');
   }
   // Скачивает рисунки заранее, пока есть интернет: service worker кладёт их в кэш.
   function prefetchImages(pack) {
@@ -70,7 +76,7 @@
       var seen = {};
       ((pack && pack.topics) || []).forEach(function (t) {
         (t.tasks || []).forEach(function (k) {
-          if (k.img && !seen[k.img] && /^[A-Za-z0-9_.-]+$/.test(k.img)) { seen[k.img] = 1; fetch('img/' + k.img).catch(function () {}); }
+          imgList(k.img).forEach(function (n) { if (!seen[n]) { seen[n] = 1; fetch('img/' + n).catch(function () {}); } });
         });
       });
     } catch (e) { /* без рисунков приложение работает */ }
@@ -152,7 +158,7 @@
   function renderStatus() {
     var online = navigator.onLine;
     var html = '<span class="pill ' + (online ? 'ok' : 'warn') + '">' + (online ? 'Online' : 'Offline') + '</span>';
-    html += '<span class="pill">v22</span>';
+    html += '<span class="pill">v23</span>';
     html += '<span class="pill ' + (state.queued + state.vq.length + state.vnew.length ? 'warn' : '') + '">Not sent: ' + (state.queued + state.vq.length + state.vnew.length) + '</span>';
     if (state.syncError) html += '<span class="pill warn" role="alert">' + esc(state.syncError) + '</span>';
     else if (state.lastSync) html += '<span class="pill">Synced at ' + esc(clock(state.lastSync)) + '</span>';
