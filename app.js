@@ -286,8 +286,9 @@
   }
 
   // ------------------------------------------------------------------ словарь
-  var WORDS_DAILY = 20;      // карточек в день (≈ 10 минут)
+  var WORDS_DAILY = 25;      // карточек в день (≈ 12 минут)
   var WORDS_NEW_PER_DAY = 5; // из них новых слов
+  var WORDS_SAT_NEW_PER_DAY = 3; // новых терминов SAT-математики сверх этого
 
   function allWords() { return L.poolWords((state.pack && state.pack.vocab && state.pack.vocab.words) || [], state.vnew); }
   /** Состояние слов: с сервера (все устройства) и локальное — берём более свежее по времени последнего события. */
@@ -304,7 +305,7 @@
     // Язык блока: «вперемешку» (по умолчанию) или только турецкие / только английские. Подсказки-варианты берутся из всех слов.
     var lang = state.wordsLang;
     var pool = lang ? words.filter(function (w) { return w.l === lang; }) : words;
-    var s = L.pickSession(pool, states, today(), { total: total, newLimit: extra ? 5 : WORDS_NEW_PER_DAY });
+    var s = L.pickSession(pool, states, today(), { total: total, newLimit: extra ? 5 : WORDS_NEW_PER_DAY, satNew: extra ? 0 : WORDS_SAT_NEW_PER_DAY });
     return { words: words, pool: pool, states: states, session: s, count: s.due.length + s.fresh.length, done: done };
   }
 

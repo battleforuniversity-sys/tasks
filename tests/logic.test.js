@@ -166,3 +166,34 @@ test('слова: сколько дней подряд пропущено (се�
 });
 
 console.log('\nПройдено тестов: ' + passed);
+
+test('словарь: новые слова пополам тур/англ — турецкие не вытесняются, пока английские «открывались» чаще', () => {
+  const W = [];
+  for (let i = 0; i < 10; i++) W.push({ id: 'e' + i, t: 'e' + i, l: 'en' });
+  for (let i = 0; i < 10; i++) W.push({ id: 't' + i, t: 't' + i, l: 'tr' });
+  const st = {};
+  W.slice(0, 3).forEach(w => { st[w.id] = { b: 1, d: '2026-12-30', n: 1, f: '2026-11-20', lk: 0 }; });   // 3 английских уже начаты
+  W.slice(0, 10).forEach((w, i) => { if (i >= 3) st[w.id] = { b: 0, d: '', n: 0, f: '', lk: 2 }; });        // английские с lookup'ами
+  W.slice(10).forEach(w => { st[w.id] = { b: 0, d: '', n: 0, f: '', lk: 1 }; });                              // турецкие с меньшим числом
+  const s = L.pickSession(W, st, '2026-11-28', { total: 20, newLimit: 5 });
+  const tr = s.fresh.filter(w => w.l === 'tr').length, en = s.fresh.filter(w => w.l === 'en').length;
+  assert.strictEqual(s.fresh.length, 5); assert.strictEqual(tr, 3); assert.strictEqual(en, 2);
+  assert.strictEqual(s.fresh[0].l, 'tr');
+  const onlyEn = L.pickSession(W.slice(0, 10), st, '2026-11-28', { total: 20, newLimit: 5 });
+  assert.strictEqual(onlyEn.fresh.length, 5, 'если турецких нет — добираем английскими');
+});
+
+test('словарь: термины SAT-математики идут отдельным лимитом сверх обычных новых слов', () => {
+  const W = [];
+  for (let i = 0; i < 8; i++) W.push({ id: 'e' + i, t: 'e' + i, l: 'en' });
+  for (let i = 0; i < 8; i++) W.push({ id: 's' + i, t: 's' + i, l: 'en', subj: 'SAT_MATH' });
+  const st = {};
+  const s = L.pickSession(W, st, '2026-12-14', { total: 25, newLimit: 5, satNew: 3 });
+  assert.strictEqual(s.fresh.length, 8);
+  assert.strictEqual(s.fresh.filter(w => w.subj === 'SAT_MATH').length, 3);
+  st.s0 = { b: 0, d: '', n: 1, f: '2026-12-14', lk: 0 };
+  const s2 = L.pickSession(W, st, '2026-12-14', { total: 25, newLimit: 5, satNew: 3 });
+  assert.strictEqual(s2.fresh.filter(w => w.subj === 'SAT_MATH').length, 2, 'начатые сегодня SAT-слова вычитаются из лимита');
+  const s3 = L.pickSession(W, {}, '2026-12-14', { total: 25, newLimit: 5 });
+  assert.strictEqual(s3.fresh.length, 5, 'без satNew поведение прежнее');
+});

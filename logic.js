@@ -140,13 +140,14 @@
   function pickSession(words, states, today, opts) {
     opts = opts || {};
     var total = opts.total === undefined ? 20 : opts.total, newLimit = opts.newLimit === undefined ? 5 : opts.newLimit;
-    var startedToday = 0, due = [], fresh = [];
+    var satNew = opts.satNew || 0;   // новых слов SAT-математики в день (отдельный лимит поверх обычного)
+    var startedToday = 0, satStarted = 0, due = [], fresh = [], satFresh = [];
     words.forEach(function (w) {
-      var s = states[w.id];
+      var s = states[w.id], isSat = satNew > 0 && w.subj === 'SAT_MATH';
       if (s && s.n > 0) {
-        if (s.f === today) startedToday++;
+        if (s.f === today) { if (isSat) satStarted++; else startedToday++; }
         if (s.b >= 1 && s.d && s.d <= today) due.push(w);
-      } else fresh.push(w);
+      } else (isSat ? satFresh : fresh).push(w);
     });
     due.sort(function (a, b) {
       var sa = states[a.id], sb = states[b.id];
@@ -159,8 +160,9 @@
       return lb - la;
     });
     var freshN = Math.max(0, Math.min(newLimit - startedToday, fresh.length, total));
-    var dueN = Math.min(due.length, total - freshN);
-    return { due: due.slice(0, dueN), fresh: balanceFresh(fresh, words, states, freshN, newLimit), dueTotal: due.length, freshTotal: fresh.length };
+    var satN = Math.max(0, Math.min(satNew - satStarted, satFresh.length, total - freshN));
+    var dueN = Math.min(due.length, total - freshN - satN);
+    return { due: due.slice(0, dueN), fresh: balanceFresh(fresh, words, states, freshN, newLimit).concat(satFresh.slice(0, satN)), dueTotal: due.length, freshTotal: fresh.length + satFresh.length };
   }
 
   /**
