@@ -66,8 +66,11 @@
   function figure(task) {
     var list = imgList(task.img);
     if (!list.length) return '';
+    var emb = (state.pack && state.pack.images) || {};
     return list.map(function (n) {
-      return '<div class="fig"><img src="img/' + esc(n) + '" alt="Picture for the task" onerror="this.parentNode.className=\'fig miss\';this.parentNode.textContent=\'The picture did not load. Open the app while online.\'"></div>';
+      // Рисунок, встроенный в пакет (лист TaskImages, SVG): работает офлайн и не лежит в публичной папке img/.
+      var src = emb[n] ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(emb[n]) : 'img/' + esc(n);
+      return '<div class="fig"><img src="' + src + '" alt="Picture for the task" onerror="this.parentNode.className=\'fig miss\';this.parentNode.textContent=\'The picture did not load. Open the app while online.\'"></div>';
     }).join('');
   }
   // Скачивает рисунки заранее, пока есть интернет: service worker кладёт их в кэш.
@@ -76,7 +79,7 @@
       var seen = {};
       ((pack && pack.topics) || []).forEach(function (t) {
         (t.tasks || []).forEach(function (k) {
-          imgList(k.img).forEach(function (n) { if (!seen[n]) { seen[n] = 1; fetch('img/' + n).catch(function () {}); } });
+          imgList(k.img).forEach(function (n) { if (!seen[n] && !(pack.images && pack.images[n])) { seen[n] = 1; fetch('img/' + n).catch(function () {}); } });
         });
       });
     } catch (e) { /* без рисунков приложение работает */ }
