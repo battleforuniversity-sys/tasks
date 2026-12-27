@@ -315,7 +315,19 @@
     return words.filter(function (w) { return w.task === taskId; });
   }
 
-  var api = { normalizeAnswer: normalizeAnswer, isCorrect: isCorrect, decodeSetupCode: decodeSetupCode,
+  /** Нужна ли карточка «тема и формулы»: тема ещё не начата, либо есть ошибка / отметка «повтор».
+   *  answered: {taskId: bool(последний ответ верный)}; done: {taskId: {retry}} с устройства. */
+  function cardNeeded(topic, answered, done) {
+    var any = false, flagged = false;
+    (topic.tasks || []).forEach(function (t) {
+      var a = answered && answered[t.id];
+      if (a !== undefined) { any = true; if (a === false) flagged = true; }
+      if (done && done[t.id]) { any = true; if (done[t.id].retry || done[t.id].correct === false) flagged = true; }
+    });
+    return !any || flagged;
+  }
+
+  var api = { cardNeeded: cardNeeded, normalizeAnswer: normalizeAnswer, isCorrect: isCorrect, decodeSetupCode: decodeSetupCode,
     topicStats: topicStats, pickTasks: pickTasks, makeAttemptId: makeAttemptId, idsToRemove: idsToRemove,
     srsApply: srsApply, newerState: newerState, poolWords: poolWords, translations: translations, answerSide: answerSide, pickSession: pickSession,
     makeCard: makeCard, pickDir: pickDir, shuffle: shuffle, validateNewWord: validateNewWord, vocabStats: vocabStats, wordsForTask: wordsForTask,

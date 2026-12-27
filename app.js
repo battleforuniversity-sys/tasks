@@ -1037,11 +1037,30 @@
     renderTask();
   }
 
+  // Карточка «тема и формулы»: первой в блоке темы, если тема началась или по ней были ошибки / отметка «повтор»; не чаще раза в день.
+  function cardSeenKey(topicId) { return 'card-' + today() + '-' + topicId; }
+  function cardSeen(topicId) { try { return !!localStorage.getItem(cardSeenKey(topicId)); } catch (e) { return false; } }
+  function markCardSeen(topicId) { try { localStorage.setItem(cardSeenKey(topicId), '1'); } catch (e) {} }
+  function withCards(tasks, ans) {
+    var cards = (state.pack && state.pack.cards) || {}, out = [], placed = {};
+    tasks.forEach(function (t) {
+      var c = cards[t.topicId], topic = topicById(t.topicId);
+      if (c && !placed[t.topicId] && !cardSeen(t.topicId) && topic && L.cardNeeded(topic, ans, state.done)) {
+        placed[t.topicId] = true;
+        out.push({ isCard: true, id: 'card:' + t.topicId, topicId: t.topicId, title: c.title, text: c.text });
+      }
+      out.push(t);
+    });
+    return out;
+  }
+
   function startAssigned(taskIds, back) {
     var pool = taskPool(), ans = liveAnswered(), tasks = [];
     taskIds.forEach(function (id) { if (pool[id] && ans[id] === undefined) tasks.push(pool[id]); });
     if (!tasks.length) return route(back);
-    state.session = { topicId: tasks[0].topicId, tasks: tasks, index: 0, correct: 0, answered: false, back: back,
+    var total = tasks.length;
+    tasks = withCards(tasks, ans);
+    state.session = { topicId: tasks[0].topicId, tasks: tasks, total: total, index: 0, correct: 0, answered: false, back: back,
       title: back === 'debt' ? 'To do' : back === 'upcoming' ? 'Upcoming tasks' : 'Tasks for today' };
     renderTask();
   }
@@ -1051,12 +1070,24 @@
     if (!task || s.index >= s.tasks.length) return renderFinish();
     var topic = topicById(task.topicId || s.topicId);
     s.answered = false;
+    if (task.isCard) {
+      document.getElementById('nav').style.display = 'none';
+      titleEl.textContent = s.title || (topic ? topic.name : 'Tasks');
+      view.innerHTML = '<div class="card"><div class="muted">Quick recap · ' + esc(topic ? topic.name : '') + '</div><h2>' + esc(task.title) + '</h2>' +
+        '<div class="q">' + String(task.text).split('\n').map(function (l) { return '<p>' + rich(l) + '</p>'; }).join('') + '</div>' +
+        '<div class="row"><button class="primary" id="gotit">Got it</button></div></div><div class="row"><button id="quit">Back</button></div>';
+      document.getElementById('gotit').onclick = function () { markCardSeen(task.topicId); s.index++; renderTask(); };
+      document.getElementById('quit').onclick = function () { route(s.back || 'practice'); };
+      return;
+    }
+
     if (s.shownIndex !== s.index) { s.shownIndex = s.index; s.shownAt = new Date().toISOString(); }   // время открытия задания (часы устройства, работает офлайн)
     document.getElementById('nav').style.display = 'none';
     titleEl.textContent = s.title || (topic ? topic.name : 'Tasks');
 
-    var head = '<div class="muted">Task ' + (s.index + 1) + ' of ' + s.tasks.length + '</div>' +
-      '<div class="bar-p"><i style="width:' + Math.round(s.index * 100 / s.tasks.length) + '%"></i></div>' +
+    var nTotal = s.total || s.tasks.length, nDone = s.tasks.slice(0, s.index).filter(function (x) { return !x.isCard; }).length;
+    var head = '<div class="muted">Task ' + (nDone + 1) + ' of ' + nTotal + '</div>' +
+      '<div class="bar-p"><i style="width:' + Math.round(nDone * 100 / nTotal) + '%"></i></div>' +
       '<div class="q">' + rich(task.q) + '</div>' + figure(task) + taskWordsHtml(task);
 
     if (task.type === 'choice') {
@@ -1147,7 +1178,7 @@
   function renderFinish() {
     var s = state.session;
     titleEl.textContent = 'Done';
-    view.innerHTML = '<div class="card"><h2>Well done!</h2><p>Correct: ' + s.correct + ' of ' + s.tasks.length + '.</p>' +
+    view.innerHTML = '<div class="card"><h2>Well done!</h2><p>Correct: ' + s.correct + ' of ' + (s.total || s.tasks.length) + '.</p>' +
       (state.queued ? '<p class="muted">Answers are saved on this device and will be sent when you are online.</p>' : '') +
       '<div class="row"><button class="primary" id="home">Done</button></div></div>';
     var back = s.back || 'practice';
