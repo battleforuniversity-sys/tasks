@@ -327,7 +327,32 @@
     return !any || flagged;
   }
 
-  var api = { cardNeeded: cardNeeded, normalizeAnswer: normalizeAnswer, isCorrect: isCorrect, decodeSetupCode: decodeSetupCode,
+  /** Обязательное ли задание сегодня. rule = pack.mandatory ({until, subjects, topics}) или null; planSubject — subject_id строки плана. */
+  function isMandatory(rule, today, topic, planSubject) {
+    if (!rule || !today || String(today) > String(rule.until)) return false;
+    var subs = rule.subjects || [], tops = rule.topics || [];
+    if (planSubject && subs.indexOf(planSubject) >= 0) return true;
+    if (!topic) return false;
+    return subs.indexOf(topic.subjectId) >= 0 || tops.indexOf(topic.id) >= 0;
+  }
+
+  /** Порядок обязательных блоков: тест-срезы, SAT Math, SAT RW, Eng Hum, остальные обязательные. */
+  function mandatoryRank(group) {
+    if (group.block) return 0;
+    if (group.subjectId === 'SAT_MATH') return 1;
+    if (group.subjectId === 'SAT_RW') return 2;
+    if (group.topicId === 'ENG_HUM') return 3;
+    return 4;
+  }
+
+  /** Оставшееся время блока в мс: start — момент начала (мс), minutes — длина блока. */
+  function timerLeft(start, minutes, now) { return Math.max(0, start + minutes * 60000 - now); }
+  function timerText(ms) {
+    var s = Math.ceil(ms / 1000), m = Math.floor(s / 60);
+    return ('0' + m).slice(-2) + ':' + ('0' + (s % 60)).slice(-2);
+  }
+
+  var api = { isMandatory: isMandatory, mandatoryRank: mandatoryRank, timerLeft: timerLeft, timerText: timerText, cardNeeded: cardNeeded, normalizeAnswer: normalizeAnswer, isCorrect: isCorrect, decodeSetupCode: decodeSetupCode,
     topicStats: topicStats, pickTasks: pickTasks, makeAttemptId: makeAttemptId, idsToRemove: idsToRemove,
     srsApply: srsApply, newerState: newerState, poolWords: poolWords, translations: translations, answerSide: answerSide, pickSession: pickSession,
     makeCard: makeCard, pickDir: pickDir, shuffle: shuffle, validateNewWord: validateNewWord, vocabStats: vocabStats, wordsForTask: wordsForTask,

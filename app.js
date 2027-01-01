@@ -630,6 +630,7 @@
   }
 
   function route(tab) {
+    clearTimerTick();
     state.session = null;
     state.editing = false;
     state.tab = tab;
@@ -852,31 +853,45 @@
       return;
     }
 
-    var groups = [], byTopic = {};
+    var groups = [], byTopic = {}, pm = planSubjectMap(), blocks = blocksCfg(), mandLeft = mandatoryLeftIds();
     ids.forEach(function (id) {
       var t = pool[id]; if (!t) return;
-      if (!byTopic[t.topicId]) { byTopic[t.topicId] = { topicId: t.topicId, ids: [], left: [] }; groups.push(byTopic[t.topicId]); }
-      byTopic[t.topicId].ids.push(id);
-      if (ans[id] === undefined) byTopic[t.topicId].left.push(id);
+      var block = blocks[pm[id]] ? pm[id] : '', key = block || t.topicId;
+      if (!byTopic[key]) {
+        var tp = topicById(t.topicId);
+        byTopic[key] = { topicId: t.topicId, block: block, subjectId: tp && tp.subjectId, ids: [], left: [], mand: taskMandatory(id, pool, pm) };
+        groups.push(byTopic[key]);
+      }
+      byTopic[key].ids.push(id);
+      if (ans[id] === undefined) byTopic[key].left.push(id);
     });
+    groups = groups.map(function (g, i) { return { g: g, i: i }; }).sort(function (a, b) {
+      var ra = a.g.mand ? L.mandatoryRank(a.g) : 9, rb = b.g.mand ? L.mandatoryRank(b.g) : 9;
+      return ra - rb || a.i - b.i;
+    }).map(function (x) { return x.g; });
+    var locked = mandLeft.length > 0;
+    var lockBanner = locked ? '<div class="card lock"><b>🔒 Required first</b><div class="muted">' + mandatoryLabels(mandLeft) + '</div><div class="muted">Other tasks open when these are done.</div></div>' : '';
 
     var summary = kind === 'today'
       ? '<div class="card"><div class="big"><span class="good">' + st.all.todayDone + '</span> <small>of ' + st.all.today + ' done</small></div>' + tbar(pct(st.all.todayDone, st.all.today), 0, 'Done today') + '</div>'
       : '<div class="card"><div class="big debt">' + st.all.debt + ' <small>' + plural(st.all.debt, 'task', 'tasks', 'tasks') + ' waiting</small></div><p class="muted">These are tasks from earlier days. They stay here until they are solved.</p></div>';
 
-    view.innerHTML = summary + groups.map(function (g, i) {
-      var topic = topicById(g.topicId), done = g.ids.length - g.left.length;
-      return '<section class="card"><h2>' + esc(topic ? topic.name : g.topicId) + '</h2>' +
-        (topic && topic.subject ? '<div class="muted">' + esc(topic.subject) + '</div>' : '') +
+    view.innerHTML = summary + lockBanner + groups.map(function (g, i) {
+      var topic = topicById(g.topicId), done = g.ids.length - g.left.length, isLocked = locked && !g.mand;
+      var title = g.block ? (blocks[g.block].title) : (topic ? topic.name : g.topicId);
+      var sub = g.block ? (blocks[g.block].minutes + ' min · timed') : (topic && topic.subject ? topic.subject : '');
+      return '<section class="card' + (isLocked ? ' locked' : '') + '"><h2>' + (isLocked ? '🔒 ' : g.mand ? '★ ' : '') + esc(title) + '</h2>' +
+        (sub ? '<div class="muted">' + esc(sub) + (g.mand ? ' · required' : '') + '</div>' : '') +
         (kind === 'today' ? tbar(pct(done, g.ids.length), 0, 'Done') + '<div class="muted">Done ' + done + ' of ' + g.ids.length + '</div>' : '<div class="muted">' + g.left.length + ' left</div>') +
         '<div class="row">' + (g.left.length
-          ? '<button class="primary" data-g="' + i + '">' + (done ? 'Continue' : 'Start') + ' (' + g.left.length + ')</button>'
+          ? '<button class="' + (isLocked ? '' : 'primary') + '" data-g="' + i + '">' + (isLocked ? 'Locked — see why' : (done ? 'Continue' : 'Start') + ' (' + g.left.length + ')') + '</button>'
           : '<span class="good">✓ All done</span>') + '</div></section>';
-    }).join('') + (groups.length > 1 ? '<div class="row"><button data-g="all">Solve everything in a row (' + ids.filter(function (id) { return ans[id] === undefined; }).length + ')</button></div>' : '');
+    }).join('') + (groups.length > 1 && !locked ? '<div class="row"><button data-g="all">Solve everything in a row (' + ids.filter(function (id) { return ans[id] === undefined; }).length + ')</button></div>' : '');
 
     Array.prototype.forEach.call(view.querySelectorAll('[data-g]'), function (b) {
       b.onclick = function () {
         var k = b.getAttribute('data-g');
+        if (k !== 'all' && locked && !groups[Number(k)].mand) return showLock();
         startAssigned(k === 'all' ? ids : groups[Number(k)].left, kind);
       };
     });
@@ -1031,10 +1046,87 @@
   function startPractice(topicId, mode) {
     var topic = topicById(topicId);
     if (!topic) return route('practice');
+    if (mandatoryLeftIds().length && !L.isMandatory(mandRule(), today(), topic, '')) return showLock();
     var tasks = L.pickTasks(topic, state.done, mode);
     if (!tasks.length) return route('practice');
     state.session = { topicId: topicId, tasks: tasks, index: 0, correct: 0, answered: false, back: 'practice' };
     renderTask();
+  }
+
+  // ---- Обязательные задания дня (SAT до экзамена) и тест-срезы на время ----
+  var timerHandle = null;
+  function mandRule() { return (state.pack && state.pack.mandatory) || null; }
+  function blocksCfg() { return (state.pack && state.pack.blocks) || {}; }
+  function planSubjectMap() {
+    var m = {};
+    ((state.pack && state.pack.plan) || []).forEach(function (r) { if (r.subjectId) m[r.taskId] = r.subjectId; });
+    return m;
+  }
+  function taskMandatory(id, pool, pm) {
+    var t = pool[id];
+    return !!t && L.isMandatory(mandRule(), today(), topicById(t.topicId), pm[id]);
+  }
+  /** Нерешённые обязательные задания на сегодня (id). Пусто, если правил нет или всё решено. */
+  function mandatoryLeftIds() {
+    if (!mandRule() || !state.pack || !state.pack.plan) return [];
+    var st = liveStats(), pool = taskPool(), ans = liveAnswered(), pm = planSubjectMap();
+    return st.todayList.filter(function (id) { return pool[id] && ans[id] === undefined && taskMandatory(id, pool, pm); });
+  }
+  function mandatoryLabels(ids) {
+    var pool = taskPool(), pm = planSubjectMap(), blocks = blocksCfg(), names = {}, order = [];
+    ids.forEach(function (id) {
+      var topic = topicById(pool[id].topicId), label = blocks[pm[id]] ? blocks[pm[id]].title : (topic ? (topic.id === 'ENG_HUM' ? topic.name : (topic.subject || topic.name)) : 'Required');
+      if (!names[label]) { names[label] = 0; order.push(label); }
+      names[label]++;
+    });
+    return order.map(function (l) { return esc(l) + ' — ' + names[l]; }).join('<br>');
+  }
+  /** Сообщение при попытке открыть закрытое задание или практику. */
+  function showLock() {
+    var left = mandatoryLeftIds();
+    if (!left.length) return route(state.tab || 'today');
+    titleEl.textContent = 'Required first';
+    view.innerHTML = '<div class="card lock"><h2>🔒 Finish today’s required tasks first</h2>' +
+      '<p>Other tasks and practice open after you solve the required ones for today:</p><p><strong>' + mandatoryLabels(left) + '</strong></p>' +
+      '<div class="row"><button class="primary" id="golock">Start required tasks</button><button id="backlock">Back</button></div></div>';
+    document.getElementById('golock').onclick = function () { startAssigned(left, 'today'); };
+    document.getElementById('backlock').onclick = function () { route(state.tab === 'practice' ? 'practice' : 'today'); };
+  }
+
+  function timerKey(blockId) { return 'blk-' + today() + '-' + blockId; }
+  function timerStart(blockId) { try { return Number(localStorage.getItem(timerKey(blockId))) || 0; } catch (e) { return 0; } }
+  function clearTimerTick() { if (timerHandle) { clearInterval(timerHandle); timerHandle = null; } }
+  function startTimed(blockId, ids, back) {
+    var b = blocksCfg()[blockId], pool = taskPool(), ans = liveAnswered();
+    var tasks = ids.filter(function (id) { return pool[id] && ans[id] === undefined; }).map(function (id) { return pool[id]; });
+    if (!b || !tasks.length) return route(back);
+    var begun = timerStart(blockId);
+    var launch = function () {
+      var start = timerStart(blockId);
+      if (!start) { start = Date.now(); try { localStorage.setItem(timerKey(blockId), String(start)); } catch (e) {} }
+      if (L.timerLeft(start, b.minutes, Date.now()) <= 0) {
+        state.session = { topicId: tasks[0].topicId, tasks: tasks, total: tasks.length, index: tasks.length, correct: 0, wrong: [], back: back, title: b.title, timer: { blockId: blockId, start: start, minutes: b.minutes }, timeUp: true };
+        return renderFinish();
+      }
+      state.session = { topicId: tasks[0].topicId, tasks: tasks, total: tasks.length, index: 0, correct: 0, wrong: [], answered: false, back: back, title: b.title,
+        timer: { blockId: blockId, start: start, minutes: b.minutes } };
+      renderTask();
+    };
+    if (begun) return launch();
+    titleEl.textContent = b.title;
+    view.innerHTML = '<div class="card"><h2>' + esc(b.title) + '</h2><p><strong>' + b.minutes + ' minutes · ' + tasks.length + ' questions</strong></p>' +
+      '<p class="muted">The timer starts when you press Start and cannot be paused. Answers are not shown until the end. If time runs out, unanswered questions stay open.</p>' +
+      '<div class="row"><button class="primary" id="gotest">Start</button><button id="backtest">Back</button></div></div>';
+    document.getElementById('gotest').onclick = launch;
+    document.getElementById('backtest').onclick = function () { route(back); };
+  }
+  function tickTimer() {
+    var s = state.session, el = document.getElementById('timer');
+    if (!s || !s.timer || !el) return clearTimerTick();
+    var left = L.timerLeft(s.timer.start, s.timer.minutes, Date.now());
+    el.textContent = '⏱ ' + L.timerText(left);
+    el.className = 'timer' + (left <= 300000 ? ' low' : '');
+    if (left <= 0) { clearTimerTick(); s.timeUp = true; s.index = s.tasks.length; renderFinish(); }
   }
 
   // Карточка «тема и формулы»: первой в блоке темы, если тема началась или по ней были ошибки / отметка «повтор»; не чаще раза в день.
@@ -1055,6 +1147,10 @@
   }
 
   function startAssigned(taskIds, back) {
+    var pm0 = planSubjectMap(), blocks0 = blocksCfg();
+    var blockId = '';
+    taskIds.forEach(function (id) { if (!blockId && blocks0[pm0[id]]) blockId = pm0[id]; });
+    if (blockId) return startTimed(blockId, taskIds.filter(function (id) { return pm0[id] === blockId; }), back);
     var pool = taskPool(), ans = liveAnswered(), tasks = [];
     taskIds.forEach(function (id) { if (pool[id] && ans[id] === undefined) tasks.push(pool[id]); });
     if (!tasks.length) return route(back);
@@ -1066,6 +1162,17 @@
   }
 
   function renderTask() {
+    renderTaskInner();
+    var s = state.session;
+    if (s && s.timer && s.tasks[s.index] && !s.tasks[s.index].isCard) {
+      view.insertAdjacentHTML('afterbegin', '<div class="timer" id="timer" role="timer" aria-live="off"></div>');
+      tickTimer();
+      clearTimerTick();
+      timerHandle = setInterval(tickTimer, 1000);
+    }
+  }
+
+  function renderTaskInner() {
     var s = state.session, task = s.tasks[s.index];
     if (!task || s.index >= s.tasks.length) return renderFinish();
     var topic = topicById(task.topicId || s.topicId);
@@ -1090,6 +1197,7 @@
       '<div class="bar-p"><i style="width:' + Math.round(nDone * 100 / nTotal) + '%"></i></div>' +
       '<div class="q">' + rich(task.q) + '</div>' + figure(task) + taskWordsHtml(task);
 
+    clearTimerTick();
     if (task.type === 'choice') {
       view.innerHTML = '<div class="card">' + head + '<div class="opts" id="opts">' +
         task.options.map(function (o, i) { return '<button data-i="' + i + '">' + rich(o) + '</button>'; }).join('') +
@@ -1130,6 +1238,12 @@
       renderStatus();
       if (navigator.onLine) syncSoon();
     });
+
+    if (s.timer) {   // тест-срез: результат показываем только в конце
+      if (!ok) s.wrong.push(task);
+      s.index++;
+      return renderTask();
+    }
 
     if (task.type === 'choice') {
       Array.prototype.forEach.call(view.querySelectorAll('#opts button'), function (b) {
@@ -1177,7 +1291,21 @@
 
   function renderFinish() {
     var s = state.session;
+    clearTimerTick();
     titleEl.textContent = 'Done';
+    if (s.timer) {
+      var ansNow = liveAnswered(), answeredN = s.tasks.filter(function (t) { return ansNow[t.id] !== undefined; }).length;
+      view.innerHTML = '<div class="card"><h2>' + (s.timeUp ? '⏱ Time is up' : 'Module finished') + '</h2><p>Correct: <strong>' + s.correct + ' of ' + s.total + '</strong> · answered ' + answeredN + '.</p>' +
+        (s.timeUp && answeredN < s.total ? '<p class="muted">Unanswered questions stay in your list.</p>' : '') + '</div>' +
+        (s.wrong.length ? '<div class="card"><h2>Review your mistakes</h2>' + s.wrong.map(function (t) {
+          return '<div style="margin-bottom:12px"><div class="q">' + rich(t.q) + '</div><div>Correct answer: <strong>' + rich(t.answer[0]) + '</strong></div>' +
+            (t.explanation ? '<div class="muted">' + rich(t.explanation) + '</div>' : '') + '</div>';
+        }).join('') + '</div>' : '') + '<div class="row"><button class="primary" id="home">Done</button></div>';
+      var backT = s.back || 'today';
+      state.session = null;
+      document.getElementById('home').onclick = function () { route(backT); };
+      return;
+    }
     view.innerHTML = '<div class="card"><h2>Well done!</h2><p>Correct: ' + s.correct + ' of ' + (s.total || s.tasks.length) + '.</p>' +
       (state.queued ? '<p class="muted">Answers are saved on this device and will be sent when you are online.</p>' : '') +
       '<div class="row"><button class="primary" id="home">Done</button></div></div>';
